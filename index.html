@@ -534,7 +534,7 @@
 <!-- Deal info strip (class name kept: Reset and Print look for .info-bar) -->
 <div class="info-bar">
   <div class="info-field" style="flex:2 1 180px;"><label for="customerName">Customer</label><input type="text" id="customerName" placeholder="Customer name"></div>
-  <div class="info-field" style="flex:2 1 200px;"><label for="vehicleName">Vehicle</label><input type="text" id="vehicleName" placeholder="Year Make Model"></div>
+  <div class="info-field" style="flex:2 1 200px;"><label for="vehicleName">Vehicle</label><input type="text" id="vehicleName" placeholder="Year Make Model" oninput="recalc()"></div>
   <div class="info-field" style="flex:1 1 100px;"><label for="stockNum">Stock #</label><input type="text" id="stockNum" placeholder="Stock #"></div>
   <div class="info-field" style="flex:1 1 130px;"><label for="salesperson">Salesperson</label><input type="text" id="salesperson" placeholder="Name"></div>
   <div class="info-field" style="flex:1.5 1 160px;"><label for="dealerName">Dealer</label><input type="text" id="dealerName" placeholder="Dealership name"></div>
@@ -598,6 +598,23 @@
                 <option value="t9000">Cargo van · 8,001–9,000 lbs</option>
                 <option value="t10000">Cargo van · 9,001–10,000 lbs</option>
               </select>
+            </div>
+            <div style="display:flex;gap:6px;align-items:center;margin-top:6px;font-size:12px;color:#475569;flex-wrap:wrap;">
+              <span>Condition</span>
+              <select id="vehCondition" onchange="recalc()" title="Used car with current plates: only transfer + smog fees now; registration is paid at the buyer's next renewal"
+                style="padding:4px 8px;font-size:12px;border:1px solid var(--border);border-radius:var(--radius-sm);background:var(--input-bg);color:var(--text);">
+                <option value="new">New</option>
+                <option value="used">Used · plates current</option>
+                <option value="used_due">Used · renewal due / expired</option>
+              </select>
+              <span id="usedYearWrap" style="display:none;align-items:center;gap:4px;">Year
+                <input type="text" id="modelYear" inputmode="numeric" maxlength="4" oninput="recalc()" title="Model year — decides smog fees. Filled from the Vehicle name if left blank."
+                  style="width:56px;padding:4px 6px;font-size:12px;border:1px solid var(--border);border-radius:var(--radius-sm);background:var(--input-bg);color:var(--text);">
+              </span>
+              <span id="renewalWrap" style="display:none;align-items:center;gap:4px;">DMV notice $
+                <input type="text" id="renewalNotice" inputmode="decimal" oninput="recalc()" placeholder="estimate" title="Renewal amount from the DMV renewal notice. Blank = estimate."
+                  style="width:80px;padding:4px 6px;font-size:12px;border:1px solid var(--border);border-radius:var(--radius-sm);background:var(--input-bg);color:var(--text);">
+              </span>
             </div>
             <div id="licBreakdown" style="margin-top:7px;background:#eff6ff;border:1px solid #bfdbfe;border-radius:var(--radius-sm);padding:8px 12px;font-size:12px;line-height:1.8;"></div>
           </div>
@@ -1365,7 +1382,16 @@
       if (!match && near(calcCALicense(savedValue, fu, yr, bo).total)) match = { fu, bo };
     if (fuelEl) fuelEl.value = match ? match.fu : 'gas';
     if (bodyEl) bodyEl.value = match ? match.bo : 'car';
-    licManual = savedLic > 0 && !match && !calcLegacyLicenseTotals(savedPrice).some(near);
+    // Used "plates current" totals don't depend on price ($56 / $106.25 / $48), so they're recognizable too.
+    // Renewal-due deals used a DMV-notice amount that isn't stored — they load as a manual override (value kept).
+    const condEl = document.getElementById('vehCondition');
+    ['modelYear','renewalNotice'].forEach(id => { const e=document.getElementById(id); if (e) e.value=''; });
+    const usedIdx = match ? -1 : USED_CURRENT_TOTALS.findIndex(near);
+    if (condEl) condEl.value = usedIdx >= 0 ? 'used' : 'new';
+    if (usedIdx === 2 && fuelEl) fuelEl.value = 'ev';
+    if (usedIdx === 0 && currentModelYear() < new Date().getFullYear() - 3)   // saved as smog-transfer eligible
+      document.getElementById('modelYear').value = new Date().getFullYear() - 3;
+    licManual = savedLic > 0 && !match && usedIdx < 0 && !calcLegacyLicenseTotals(savedPrice).some(near);
     activeDealId = id;
     dealLeadId   = d.lead_id || null;
     updateDealStatus();
@@ -1544,19 +1570,76 @@
              price*0.0065 + 76 + 34 + tif26 + 25 ];    // 2026, before Nov 2026 fee update
   }
   function currentFuel() { const el=document.getElementById('fuelType'); return el ? el.value : 'gas'; }
+
+  // ── Used car from a CA dealer, previously CA-registered (researched 2026-12-01) ──
+  // DMV registration-fees page, VIRPM §3.065/§3.075, BAR smog rules:
+  //  • plates current → only $15 transfer (+ $8 smog transfer if ≤4 model years old); reg/VLF/TIF/etc.
+  //    are paid by the buyer at the next renewal.  • older gas/hybrid → dealer must supply a smog
+  //    certificate; may pass on up to $50 test + $8.25 state cert.  • renewal due/expired → full renewal
+  //    collected (exact figure is on the DMV notice).  • no tire fee unless new tires were installed.
+  const TRANSFER_FEE = 15, SMOG_TRANSFER_FEE = 8, SMOG_CERT_MAX = 58.25;
+  function currentCondition() { const el=document.getElementById('vehCondition'); return el ? el.value : 'new'; }
+  function currentModelYear() {
+    const typed = parseInt((document.getElementById('modelYear')||{}).value, 10);
+    if (typed > 1950) return typed;
+    const m = ((document.getElementById('vehicleName')||{}).value || '').match(/\b(19[5-9]\d|20\d\d)\b/);
+    return m ? +m[1] : 0;   // 0 = unknown → assume a smog certificate is needed (never understate)
+  }
+  function calcUsedFees(value, fuel, yr, body, due, my, notice) {
+    const saleYear = new Date().getFullYear(), isEV = fuel === 'ev';
+    const smogTransferOK = my && my >= saleYear - 3;           // BAR: 4 model years and newer
+    const smogTransfer = !isEV && smogTransferOK ? SMOG_TRANSFER_FEE : 0;
+    const smogCert     = !isEV && !smogTransferOK ? SMOG_CERT_MAX : 0;
+    let renewal = 0, renewalEst = false;
+    if (due) {
+      if (notice > 0) renewal = notice;
+      else {  // estimate on purchase price — DMV actually uses the old, depreciated value, so this runs high
+        const n = calcCALicense(value, fuel, yr, body);
+        const abatementApplies = !my || my >= saleYear - 7;     // $20 only in the first 8 model years
+        renewal = n.dmv - (abatementApplies ? 0 : n.smog); renewalEst = true;
+      }
+    }
+    const dmv = TRANSFER_FEE + smogTransfer + renewal;
+    return { transfer:TRANSFER_FEE, smogTransfer, smogCert, renewal, renewalEst, dmv, efile:EFILE_FEE, yr,
+             total: dmv + smogCert + EFILE_FEE };
+  }
+  // Totals a used "plates current" deal can have — independent of price, so a saved deal is recognizable.
+  const USED_CURRENT_TOTALS = [TRANSFER_FEE+SMOG_TRANSFER_FEE+EFILE_FEE, TRANSFER_FEE+SMOG_CERT_MAX+EFILE_FEE, TRANSFER_FEE+EFILE_FEE];
+
   function updateLicenseField(price) {
+    const cond = currentCondition();
+    const show = (id, on) => { const w=document.getElementById(id); if (w) w.style.display = on ? 'inline-flex' : 'none'; };
+    show('usedYearWrap', cond !== 'new'); show('renewalWrap', cond === 'used_due');
+    const yrEl = document.getElementById('modelYear'); if (yrEl) yrEl.placeholder = currentModelYear() || 'year';
     const el=document.getElementById('license'), btn=document.getElementById('licAutoBtn'), bd=document.getElementById('licBreakdown');
     if (licManual) {
       if (btn) { btn.style.background='#fef3c7'; btn.style.color='#92400e'; }
       if (bd) bd.innerHTML='<div style="color:#92400e;font-weight:600;">Manual override — not tracking Selling Price. Click ↻ Auto to re-enable CA DMV auto-calc.</div>';
       return;
     }
-    const f=calcCALicense(price, currentFuel(), feeYear(), currentBody());
-    if (el) el.value=fmt(f.total);
-    if (btn) { btn.style.background='#eff6ff'; btn.style.color='var(--accent)'; }
-    if (!bd) return;
     const row=(label,val,note)=>`<div style="display:flex;justify-content:space-between;color:#334155;"><span style="color:#475569;">${label}${note?`<span style="font-size:10px;color:#64748b;margin-left:4px;">${note}</span>`:''}</span><span style="font-weight:600;color:#0f172a;">${fmtDollar(val)}</span></div>`;
     const sub=(label,val)=>`<div style="display:flex;justify-content:space-between;border-top:1px solid #bfdbfe;margin-top:4px;padding-top:4px;"><span style="font-weight:700;color:#2563eb;font-size:11px;text-transform:uppercase;letter-spacing:0.4px;">${label}</span><span style="font-weight:700;color:#2563eb;">${fmtDollar(val)}</span></div>`;
+    if (btn) { btn.style.background='#eff6ff'; btn.style.color='var(--accent)'; }
+    if (cond !== 'new') {
+      const my = currentModelYear(), fuel = currentFuel();
+      const u = calcUsedFees(price, fuel, feeYear(), currentBody(), cond==='used_due', my, parseNum('renewalNotice'));
+      if (el) el.value=fmt(u.total);
+      if (!bd) return;
+      bd.innerHTML=row('Transfer Fee',u.transfer,'DMV')
+        +(u.smogTransfer?row('Smog Transfer Fee',u.smogTransfer,'4 model yrs & newer'):'')
+        +(u.renewal?row('Registration Renewal',u.renewal,u.renewalEst?'estimate — enter DMV notice for exact':'from DMV notice'):'')
+        +sub('DMV Fees',u.dmv)
+        +(u.smogCert?row('Smog Certificate',u.smogCert,'dealer pass-through, max'):'')
+        +row('Electronic Filing',u.efile,'dealer, max')
+        +sub('Total License &amp; Fees',u.total)
+        +`<div style="font-size:10px;color:#64748b;margin-top:4px;">Used car${my?' ('+my+')':' — year unknown, assuming smog check needed'}. `
+        +(cond==='used'?'Plates current: registration, VLF &amp; TIF are paid at the buyer’s next renewal. ':'')
+        +(fuel==='ev'?'EVs need no smog. ':'')+'Add $1.75 per new tire installed to Other Fees.</div>';
+      return;
+    }
+    const f=calcCALicense(price, currentFuel(), feeYear(), currentBody());
+    if (el) el.value=fmt(f.total);
+    if (!bd) return;
     bd.innerHTML=row('VLF',f.vlf,'0.65% of price + accessories')+row('Registration',f.reg,'flat')+row('CHP Fee',f.chp,'flat')+row('TIF',f.tif,'tiered by price')
       +(f.smog?row('Smog Abatement',f.smog,'gas/hybrid'):'')+(f.weight?row('Weight Fee',f.weight,'truck/van, by curb weight'):'')+row('County/District',f.county,'OC & LA')
       +sub('DMV Fees ('+f.yr+')',f.dmv)
@@ -1959,6 +2042,8 @@
     [2,3].forEach(i => { document.getElementById('finDown'+i).dataset.manual='false'; });
     const fuelEl=document.getElementById('fuelType'); if (fuelEl) fuelEl.value='gas';
     const bodyEl=document.getElementById('bodyType'); if (bodyEl) bodyEl.value='car';
+    const condEl=document.getElementById('vehCondition'); if (condEl) condEl.value='new';
+    ['modelYear','renewalNotice'].forEach(id => { const e=document.getElementById(id); if (e) e.value=''; });  // not money boxes
     ['poLastDate','poFirstDate'].forEach(id => { document.getElementById(id).value=''; });
     updateDealStatus(); recalc(); calcPayoff();
   }
