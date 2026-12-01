@@ -297,6 +297,11 @@
     .form-row .currency { min-width: 0; }
     .form-row .currency input { width: 100%; }
     .left-col .card-body { overflow: hidden; }
+    .lic-panel { margin:-4px 0 12px; min-width:0; }
+    .lic-opts { display:grid; grid-template-columns:auto minmax(0,1fr); gap:5px 8px; align-items:center; margin-top:7px; font-size:12px; color:#475569; }
+    .lic-opts select, .lic-opts input { width:100%; min-width:0; padding:4px 6px; font-size:12px; border:1px solid var(--border); border-radius:var(--radius-sm); background:var(--input-bg); color:var(--text); }
+    .lic-opt-pair { grid-column:1 / -1; grid-template-columns:subgrid; align-items:center; gap:5px 8px; }
+    #licBreakdown > div > span:first-child { min-width:0; }
     .summary-row { font-size: 14px; }
     .summary-row > span:last-child { font-weight: 600; }
     .summary-row.total { background: #eff6ff; border: none; border-radius: 8px; padding: 12px 14px; margin: 8px 0 2px; color: #1d4ed8; font-size: 12px; font-weight: 700; letter-spacing: 0.5px; text-transform: uppercase; }
@@ -571,53 +576,50 @@
         </div>
         <div class="form-row" style="align-items:flex-start;">
           <label style="padding-top:8px;">License</label>
-          <div style="flex:1;">
+          <div style="flex:1;min-width:0;"><!-- min-width:0 lets this shrink to the 320px column instead of being clipped -->
             <div style="display:flex;gap:8px;align-items:center;">
-              <div class="currency" style="flex:1;position:relative;">
+              <div class="currency" style="flex:1;min-width:0;position:relative;">
                 <input type="text" id="license" value="0.00" oninput="licManual=true;recalc()" style="padding-left:22px;">
               </div>
               <button id="licAutoBtn" onclick="licManual=false;recalc()" title="Reset to CA DMV auto-calculation"
                 style="padding:6px 10px;font-size:11px;font-weight:600;border:1px solid var(--border);border-radius:var(--radius-sm);background:var(--input-bg);color:var(--accent);cursor:pointer;white-space:nowrap;transition:all 0.2s;flex-shrink:0;">↻ Auto</button>
             </div>
-            <div style="display:flex;gap:6px;align-items:center;margin-top:7px;font-size:12px;color:#475569;">
+          </div>
+        </div>
+        <!-- Fee options + breakdown use the card's full width (not just the space beside the label),
+             one option per line, so nothing is clipped in the 320px left column -->
+        <div class="lic-panel">
+            <div class="lic-opts">
               <span>Fuel</span>
-              <select id="fuelType" onchange="recalc()" title="EVs don't pay the $20 smog abatement fee"
-                style="padding:4px 8px;font-size:12px;border:1px solid var(--border);border-radius:var(--radius-sm);background:var(--input-bg);color:var(--text);">
+              <select id="fuelType" onchange="recalc()" title="EVs don't pay the $20 smog abatement fee">
                 <option value="gas">Gas</option><option value="hybrid">Hybrid</option><option value="ev">Electric</option>
               </select>
-              <span style="margin-left:6px;">Body</span>
-              <select id="bodyType" onchange="recalc()" title="Pickups and cargo vans pay a CA weight fee by empty (curb) weight — see the window sticker or DMV weight"
-                style="flex:1;min-width:0;padding:4px 8px;font-size:12px;border:1px solid var(--border);border-radius:var(--radius-sm);background:var(--input-bg);color:var(--text);">
-                <option value="car">Car / SUV / passenger van</option>
-                <option value="t3000">Pickup / cargo van · under 3,000 lbs</option>
-                <option value="t4000">Pickup / cargo van · 3,000–4,000 lbs</option>
-                <option value="t5000">Pickup / cargo van · 4,001–5,000 lbs</option>
-                <option value="t6000">Pickup / cargo van · 5,001–6,000 lbs</option>
-                <option value="t7000">Pickup / cargo van · 6,001–7,000 lbs</option>
-                <option value="t8000">Pickup / cargo van · 7,001–8,000 lbs</option>
-                <option value="t9000">Cargo van · 8,001–9,000 lbs</option>
-                <option value="t10000">Cargo van · 9,001–10,000 lbs</option>
+              <span>Body</span>
+              <select id="bodyType" onchange="recalc()" title="Pickups and cargo vans pay a CA weight fee by empty (curb) weight — see the window sticker or DMV weight. Passenger vans count as Car / SUV.">
+                <option value="car">Car / SUV</option>
+                <option value="t3000">Truck/van · under 3,000 lb</option>
+                <option value="t4000">Truck/van · 3,000–4,000 lb</option>
+                <option value="t5000">Truck/van · 4,001–5,000 lb</option>
+                <option value="t6000">Truck/van · 5,001–6,000 lb</option>
+                <option value="t7000">Truck/van · 6,001–7,000 lb</option>
+                <option value="t8000">Truck/van · 7,001–8,000 lb</option>
+                <option value="t9000">Cargo van · 8,001–9,000 lb</option>
+                <option value="t10000">Cargo van · 9,001–10,000 lb</option>
               </select>
-            </div>
-            <div style="display:flex;gap:6px;align-items:center;margin-top:6px;font-size:12px;color:#475569;flex-wrap:wrap;">
               <span>Condition</span>
-              <select id="vehCondition" onchange="recalc()" title="Used car with current plates: only transfer + smog fees now; registration is paid at the buyer's next renewal"
-                style="padding:4px 8px;font-size:12px;border:1px solid var(--border);border-radius:var(--radius-sm);background:var(--input-bg);color:var(--text);">
+              <select id="vehCondition" onchange="recalc()" title="Used car with current plates: only transfer + smog fees now; registration is paid at the buyer's next renewal">
                 <option value="new">New</option>
                 <option value="used">Used · plates current</option>
-                <option value="used_due">Used · renewal due / expired</option>
+                <option value="used_due">Used · renewal due</option>
               </select>
-              <span id="usedYearWrap" style="display:none;align-items:center;gap:4px;">Year
-                <input type="text" id="modelYear" inputmode="numeric" maxlength="4" oninput="recalc()" title="Model year — decides smog fees. Filled from the Vehicle name if left blank."
-                  style="width:56px;padding:4px 6px;font-size:12px;border:1px solid var(--border);border-radius:var(--radius-sm);background:var(--input-bg);color:var(--text);">
+              <span id="usedYearWrap" class="lic-opt-pair" style="display:none;"><span>Year</span>
+                <input type="text" id="modelYear" inputmode="numeric" maxlength="4" oninput="recalc()" title="Model year — decides smog fees. Filled from the Vehicle name if left blank.">
               </span>
-              <span id="renewalWrap" style="display:none;align-items:center;gap:4px;">DMV notice $
-                <input type="text" id="renewalNotice" inputmode="decimal" oninput="recalc()" placeholder="estimate" title="Renewal amount from the DMV renewal notice. Blank = estimate."
-                  style="width:80px;padding:4px 6px;font-size:12px;border:1px solid var(--border);border-radius:var(--radius-sm);background:var(--input-bg);color:var(--text);">
+              <span id="renewalWrap" class="lic-opt-pair" style="display:none;"><span>DMV notice $</span>
+                <input type="text" id="renewalNotice" inputmode="decimal" oninput="recalc()" placeholder="blank = estimate" title="Renewal amount from the DMV renewal notice. Blank = estimate.">
               </span>
             </div>
             <div id="licBreakdown" style="margin-top:7px;background:#eff6ff;border:1px solid #bfdbfe;border-radius:var(--radius-sm);padding:8px 12px;font-size:12px;line-height:1.8;"></div>
-          </div>
         </div>
         <div class="form-row">
           <label>Other Fees</label>
@@ -1608,7 +1610,7 @@
 
   function updateLicenseField(price) {
     const cond = currentCondition();
-    const show = (id, on) => { const w=document.getElementById(id); if (w) w.style.display = on ? 'inline-flex' : 'none'; };
+    const show = (id, on) => { const w=document.getElementById(id); if (w) w.style.display = on ? 'grid' : 'none'; };
     show('usedYearWrap', cond !== 'new'); show('renewalWrap', cond === 'used_due');
     const yrEl = document.getElementById('modelYear'); if (yrEl) yrEl.placeholder = currentModelYear() || 'year';
     const el=document.getElementById('license'), btn=document.getElementById('licAutoBtn'), bd=document.getElementById('licBreakdown');
