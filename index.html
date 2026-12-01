@@ -567,7 +567,7 @@
         <div class="divider"></div>
         <div class="form-row">
           <label>Doc Fee</label>
-          <div class="currency" style="flex:1;position:relative;"><input type="text" id="docFee" value="100.00" oninput="recalc()"></div>
+          <div class="currency" style="flex:1;position:relative;"><input type="text" id="docFee" value="85.00" oninput="recalc()" title="CA cap: $85 (VC §4456.5)"></div>
         </div>
         <div class="form-row" style="align-items:flex-start;">
           <label style="padding-top:8px;">License</label>
@@ -584,6 +584,19 @@
               <select id="fuelType" onchange="recalc()" title="EVs don't pay the $20 smog abatement fee"
                 style="padding:4px 8px;font-size:12px;border:1px solid var(--border);border-radius:var(--radius-sm);background:var(--input-bg);color:var(--text);">
                 <option value="gas">Gas</option><option value="hybrid">Hybrid</option><option value="ev">Electric</option>
+              </select>
+              <span style="margin-left:6px;">Body</span>
+              <select id="bodyType" onchange="recalc()" title="Pickups and cargo vans pay a CA weight fee by empty (curb) weight — see the window sticker or DMV weight"
+                style="flex:1;min-width:0;padding:4px 8px;font-size:12px;border:1px solid var(--border);border-radius:var(--radius-sm);background:var(--input-bg);color:var(--text);">
+                <option value="car">Car / SUV / passenger van</option>
+                <option value="t3000">Pickup / cargo van · under 3,000 lbs</option>
+                <option value="t4000">Pickup / cargo van · 3,000–4,000 lbs</option>
+                <option value="t5000">Pickup / cargo van · 4,001–5,000 lbs</option>
+                <option value="t6000">Pickup / cargo van · 5,001–6,000 lbs</option>
+                <option value="t7000">Pickup / cargo van · 6,001–7,000 lbs</option>
+                <option value="t8000">Pickup / cargo van · 7,001–8,000 lbs</option>
+                <option value="t9000">Cargo van · 8,001–9,000 lbs</option>
+                <option value="t10000">Cargo van · 9,001–10,000 lbs</option>
               </select>
             </div>
             <div id="licBreakdown" style="margin-top:7px;background:#eff6ff;border:1px solid #bfdbfe;border-radius:var(--radius-sm);padding:8px 12px;font-size:12px;line-height:1.8;"></div>
@@ -1342,14 +1355,17 @@
     });
     // Keep the CA DMV auto-calc tracking Selling Price unless the saved license
     // was an intentional manual override (matches no current or older formula).
-    // Fuel type isn't stored, so recover it from which formula the saved value matches.
+    // Fuel and body type aren't stored, so recover them from which formula the saved value matches.
     const savedPrice = Number(d.selling_price) || 0, savedLic = Number(d.license) || 0;
     const savedValue = savedPrice + (Number(d.accessories) || 0);
     const near = x => Math.abs(savedLic - x) <= 1;
-    const fuelEl = document.getElementById('fuelType');
-    const fuelMatch = ['gas','ev'].find(fu => [2026,2027].some(yr => near(calcCALicense(savedValue, fu, yr).total)));
-    if (fuelEl) fuelEl.value = fuelMatch || 'gas';
-    licManual = savedLic > 0 && !fuelMatch && !calcLegacyLicenseTotals(savedPrice).some(near);
+    const fuelEl = document.getElementById('fuelType'), bodyEl = document.getElementById('bodyType');
+    let match = null;
+    for (const fu of ['gas','ev']) for (const bo of Object.keys(WEIGHT_FEES)) for (const yr of [2026,2027])
+      if (!match && near(calcCALicense(savedValue, fu, yr, bo).total)) match = { fu, bo };
+    if (fuelEl) fuelEl.value = match ? match.fu : 'gas';
+    if (bodyEl) bodyEl.value = match ? match.bo : 'car';
+    licManual = savedLic > 0 && !match && !calcLegacyLicenseTotals(savedPrice).some(near);
     activeDealId = id;
     dealLeadId   = d.lead_id || null;
     updateDealStatus();
@@ -1497,20 +1513,29 @@
   const SMOG_ABATEMENT = 20;   // gas & hybrid, first 8 model years; EVs exempt
   const COUNTY_DISTRICT = 13;  // DMV calculator total for Orange & Los Angeles counties (AQMD, SAFE, theft, etc.)
   const TIRE_FEE = 1.75, TIRES = 4;  // CA Tire Fee per new tire (CDTFA), dealer collects
+  const DEFAULT_DOC_FEE = 85;  // CA dealer document fee cap (VC §4456.5)
   const EFILE_FEE = 33;        // dealer electronic filing fee — DMV regulatory max
+  // Commercial weight fee (VC §9400), 2-axle, by unladen/curb weight — DMV Vehicle Industry Registration
+  // Procedures Manual Appendix 1F (updated 2026-11-12). Pickups pay it even for personal use; passenger
+  // cars/SUVs/vans don't. Not CPI-adjusted (unchanged for 2027). Checked vs DMV calculator 2026-12-01:
+  // $55k pickup 5,001–6,000 lbs = car + $154. Electric commercial vehicles use their own table.
+  const WEIGHT_FEES = { car:0, t3000:8, t4000:24, t5000:80, t6000:154, t7000:204, t8000:257, t9000:308, t10000:360 };
+  const EV_WEIGHT_FEE = b => b==='car' ? 0 : ['t3000','t4000','t5000','t6000'].includes(b) ? 87 : 266;
+  function weightFee(body, fuel) { return fuel==='ev' ? EV_WEIGHT_FEE(body) : (WEIGHT_FEES[body] || 0); }
   function feeYear() { return new Date().getFullYear() >= 2027 ? 2027 : 2026; }
   function calcTIF(value, yr = feeYear()) {
     const t = DMV_FEES[yr].tif;
     return value<5000 ? t[0] : value<25000 ? t[1] : value<35000 ? t[2] : value<60000 ? t[3] : t[4];
   }
   // value = selling price + accessories (DMV's VLF base: no tax, doc fee, trade or rebate deductions)
-  function calcCALicense(value, fuel = 'gas', yr = feeYear()) {
+  function calcCALicense(value, fuel = 'gas', yr = feeYear(), body = 'car') {
     const s = DMV_FEES[yr], v = Math.round(value);
-    const vlf = v*0.0065, tif = calcTIF(v, yr), smog = fuel==='ev' ? 0 : SMOG_ABATEMENT;
-    const dmv = vlf + s.reg + s.chp + tif + smog + COUNTY_DISTRICT, tire = TIRE_FEE*TIRES;
-    return { vlf, reg:s.reg, chp:s.chp, tif, smog, county:COUNTY_DISTRICT, dmv, tire, efile:EFILE_FEE, yr,
+    const vlf = v*0.0065, tif = calcTIF(v, yr), smog = fuel==='ev' ? 0 : SMOG_ABATEMENT, weight = weightFee(body, fuel);
+    const dmv = vlf + s.reg + s.chp + tif + smog + weight + COUNTY_DISTRICT, tire = TIRE_FEE*TIRES;
+    return { vlf, reg:s.reg, chp:s.chp, tif, smog, weight, county:COUNTY_DISTRICT, dmv, tire, efile:EFILE_FEE, yr,
              total: dmv + tire + EFILE_FEE };
   }
+  function currentBody() { const el=document.getElementById('bodyType'); return el ? el.value : 'car'; }
   // Older formulas — only used to recognize auto-calculated values in old saved deals
   function calcLegacyLicenseTotals(price) {
     const tifOld = price<5000 ? 29 : price<25000 ? 66 : price<35000 ? 132 : price<60000 ? 175 : 227;
@@ -1526,14 +1551,14 @@
       if (bd) bd.innerHTML='<div style="color:#92400e;font-weight:600;">Manual override — not tracking Selling Price. Click ↻ Auto to re-enable CA DMV auto-calc.</div>';
       return;
     }
-    const f=calcCALicense(price, currentFuel());
+    const f=calcCALicense(price, currentFuel(), feeYear(), currentBody());
     if (el) el.value=fmt(f.total);
     if (btn) { btn.style.background='#eff6ff'; btn.style.color='var(--accent)'; }
     if (!bd) return;
     const row=(label,val,note)=>`<div style="display:flex;justify-content:space-between;color:#334155;"><span style="color:#475569;">${label}${note?`<span style="font-size:10px;color:#64748b;margin-left:4px;">${note}</span>`:''}</span><span style="font-weight:600;color:#0f172a;">${fmtDollar(val)}</span></div>`;
     const sub=(label,val)=>`<div style="display:flex;justify-content:space-between;border-top:1px solid #bfdbfe;margin-top:4px;padding-top:4px;"><span style="font-weight:700;color:#2563eb;font-size:11px;text-transform:uppercase;letter-spacing:0.4px;">${label}</span><span style="font-weight:700;color:#2563eb;">${fmtDollar(val)}</span></div>`;
     bd.innerHTML=row('VLF',f.vlf,'0.65% of price + accessories')+row('Registration',f.reg,'flat')+row('CHP Fee',f.chp,'flat')+row('TIF',f.tif,'tiered by price')
-      +(f.smog?row('Smog Abatement',f.smog,'gas/hybrid'):'')+row('County/District',f.county,'OC & LA')
+      +(f.smog?row('Smog Abatement',f.smog,'gas/hybrid'):'')+(f.weight?row('Weight Fee',f.weight,'truck/van, by curb weight'):'')+row('County/District',f.county,'OC & LA')
       +sub('DMV Fees ('+f.yr+')',f.dmv)
       +row('CA Tire Fee',f.tire,TIRES+' × $'+TIRE_FEE.toFixed(2))+row('Electronic Filing',f.efile,'dealer, max')
       +sub('Total License &amp; Fees',f.total)
@@ -1930,8 +1955,10 @@
     document.querySelectorAll('.info-bar input').forEach(el => { if (el.id!=='customerName') el.value=''; });
     licManual=false; activeDealId=null;
     document.getElementById('finDown1').value='0.00';
+    document.getElementById('docFee').value=fmt(DEFAULT_DOC_FEE);  // CA cap, VC §4456.5
     [2,3].forEach(i => { document.getElementById('finDown'+i).dataset.manual='false'; });
     const fuelEl=document.getElementById('fuelType'); if (fuelEl) fuelEl.value='gas';
+    const bodyEl=document.getElementById('bodyType'); if (bodyEl) bodyEl.value='car';
     ['poLastDate','poFirstDate'].forEach(id => { document.getElementById(id).value=''; });
     updateDealStatus(); recalc(); calcPayoff();
   }
